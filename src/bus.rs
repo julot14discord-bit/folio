@@ -34,6 +34,10 @@ pub enum Msg {
     Drives(Vec<Drive>),
     OpDone { win: isize, select: Vec<String>, undo: Option<Undo>, err: Option<String>, rename: bool, undone: bool },
     Space { win: isize, dir: String, free: u64 },
+    MajSay(String),
+    MajTick,
+    MajOk(std::path::PathBuf),
+    MajErr(String),
 }
 
 static TX: OnceLock<Mutex<Sender<Msg>>> = OnceLock::new();

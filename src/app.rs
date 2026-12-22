@@ -63,6 +63,7 @@ pub enum Hit {
     Btn(u8),
     GoEdit,
     RenameEdit,
+    Maj,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -118,6 +119,7 @@ pub enum Act {
     Unreplace,
     About,
     Explorer,
+    Maj,
 }
 
 pub struct Mi {
@@ -1393,6 +1395,10 @@ impl Win {
             mc("Remplacer l’Explorateur Windows", if rep { Act::Unreplace } else { Act::Replace }, rep),
             mi("Ouvrir dans l’Explorateur Windows", Ic::ExternalLink, "", Act::Explorer),
             None,
+            match crate::maj::version() {
+                Some(v) => mi(&format!("Mettre à jour vers {v}"), Ic::CircleArrowDown, "", Act::Maj),
+                None => mi("Rechercher une mise à jour", Ic::RefreshCw, "", Act::Maj),
+            },
             mi("À propos de Folio", Ic::Info, "", Act::About),
         ];
         self.popup(v, x, y);
@@ -1712,6 +1718,15 @@ impl Win {
                 crate::install::disable();
                 crate::set_resident(false);
                 self.say("L’Explorateur Windows est rétabli")
+            }
+            Act::Maj => {
+                if crate::maj::version().is_none() {
+                    crate::maj::ask()
+                } else if ops::BUSY.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                    self.say("Attendez la fin de l’opération en cours")
+                } else {
+                    crate::maj::install()
+                }
             }
             Act::About => {
                 self.dlg = Some(Dialog {
@@ -2284,6 +2299,7 @@ impl Win {
             Hit::Side(i) => self.act(Act::SideOpen(i)),
             Hit::SideEject(i) => self.act(Act::Eject(i)),
             Hit::SideToggle => self.act(Act::Side),
+            Hit::Maj => self.act(Act::Maj),
             Hit::Back => self.act(Act::Back),
             Hit::Fwd => self.act(Act::Fwd),
             Hit::View(i) => self.set_view(VIEWS[i as usize]),

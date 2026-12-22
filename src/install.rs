@@ -98,6 +98,13 @@ pub fn enable() -> std::result::Result<(), String> {
     Ok(())
 }
 
+/// Tient à jour le numéro affiché dans les paramètres de Windows.
+pub fn note_version() {
+    if get(UNI, "DisplayVersion").is_some_and(|v| v != env!("CARGO_PKG_VERSION")) {
+        let _ = set(UNI, "DisplayVersion", env!("CARGO_PKG_VERSION"));
+    }
+}
+
 /// Rend la main à l'Explorateur Windows.
 pub fn disable() {
     for (k, n) in [(DIR, "dir"), (DRV, "drive")] {

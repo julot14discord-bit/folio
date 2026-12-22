@@ -12,6 +12,12 @@ L'exécutable n'est pas signé : si Windows affiche un avertissement, choisir **
 
 Au premier lancement, **Remplacer** ouvre les dossiers, les disques et `Win + E` dans Folio. Ce choix ne demande pas de droits administrateur et s'annule depuis le menu **•••** ou en désinstallant Folio.
 
+## Mises à jour
+
+Folio lit `dist/version.txt` sur ce dépôt après son démarrage, puis toutes les trois heures. Si une version plus récente existe, un bouton **Mettre à jour** apparaît en bas de la barre latérale. Le dépôt doit être public pour que cette vérification fonctionne.
+
+Pour publier une version : changer le numéro dans `Cargo.toml` et `assets/folio.rc`, lancer `./publier.sh`, puis pousser sur `main`.
+
 ## Raccourcis
 
 | Touche | Action |

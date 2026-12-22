@@ -192,7 +192,7 @@ impl Win {
         b |= near(&mut self.search_w, sw, 15.0, dt);
 
         let sh = self.side.iter().map(|s| if matches!(s, Side::Head(_)) { 30.0 } else { 29.0 }).sum::<f32>() + 16.0;
-        let vis = self.h - 16.0 - 46.0;
+        let vis = self.h - 16.0 - 46.0 - if crate::maj::version().is_some() { 46.0 } else { 0.0 };
         b |= self.side_scroll.tick(dt, sh - vis, false);
 
         let (vh, cw) = (self.view_h(), self.content().w);
@@ -1248,7 +1248,30 @@ impl Win {
             g.stroke(q, 13.0, if self.dark { rgba(0xFFFFFF, 0.10) } else { rgba(0xFFFFFF, 0.85) }, 1.0);
             g.stroke(q.inset(-0.5), 13.5, rgba(0, if self.dark { 0.4 } else { 0.07 }), 0.0);
             self.reg(q, Hit::SideBg);
-            let list = r(q.x, q.y + 44.0, q.w, q.h - 46.0);
+            let maj = crate::maj::version();
+            let list = r(q.x, q.y + 44.0, q.w, q.h - 46.0 - if maj.is_some() { 46.0 } else { 0.0 });
+            if maj.is_some() {
+                let b = r(q.x + 10.0, q.bottom() - 42.0, q.w - 20.0, 32.0);
+                let mut c = p.accent.mix(rgb(0xFFFFFF), 0.12 * self.hv(Hit::Maj));
+                if self.down_on(Hit::Maj) {
+                    c = c.mix(rgb(0), 0.15);
+                }
+                match crate::maj::progress() {
+                    Some(n) => {
+                        g.rrect(b, 9.0, p.accent.fade(0.45));
+                        g.clip(r(b.x, b.y, b.w * n as f32 / 100.0, b.h));
+                        g.rrect(b, 9.0, p.accent);
+                        g.unclip();
+                        g.text(&format!("Téléchargement {n} %"), F::Semi, 13.0, b, Al::C, rgb(0xFFFFFF));
+                    }
+                    None => {
+                        g.rrect(b, 9.0, c);
+                        g.icon(Ic::CircleArrowDown, b.x + 11.0, b.cy() - 8.0, 16.0, rgb(0xFFFFFF), 1.9);
+                        g.text("Mettre à jour", F::Semi, 13.0, r(b.x + 22.0, b.y, b.w - 24.0, b.h), Al::C, rgb(0xFFFFFF));
+                    }
+                }
+                self.reg(b, Hit::Maj);
+            }
             g.clip(list);
             let mut y = list.y - self.side_scroll.pos;
             let cur = self.tab().loc().clone();

@@ -11,6 +11,7 @@ mod fs;
 mod gfx;
 mod icons;
 mod install;
+mod maj;
 mod media;
 mod ops;
 
@@ -88,6 +89,16 @@ fn main() {
         let path = args.iter().find(|a| !a.starts_with("--")).cloned();
         let quiet = flag("--veille");
 
+        // Relancé par une mise à jour : on attend que l'ancienne version ait rendu la place.
+        let maj = args.iter().find_map(|a| a.strip_prefix("--apres-maj=")).and_then(|p| p.parse::<u32>().ok());
+        if let Some(pid) = maj {
+            if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                WaitForSingleObject(p, 10000);
+                let _ = CloseHandle(p);
+            }
+            maj::clean();
+        }
+
         // Une seule instance : la suivante transmet son dossier et s'arrête aussitôt.
         let _mx = CreateMutexW(None, true, w!("Local\\Folio.Instance"));
         if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -157,8 +168,12 @@ fn main() {
                 if ask && !flag("--sans-accueil") {
                     with(h, |w| w.welcome());
                 }
+                if maj.is_some() {
+                    with(h, |w| w.say(format!("Folio {} est installé", env!("CARGO_PKG_VERSION"))));
+                }
             }
         }
+        maj::start();
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&m);
@@ -392,7 +407,51 @@ fn drain() {
                     to(h.0 as isize, Msg::OpDone { win: 0, select, undo, err, rename, undone })
                 }
             }
+            Msg::MajTick => redraw(),
+            Msg::MajSay(s) => {
+                for h in all() {
+                    with(h, |w| w.say(s.clone()));
+                }
+            }
+            Msg::MajErr(e) => {
+                redraw();
+                if let Some(h) = front() {
+                    with(h, |w| w.message("Mise à jour impossible", &e));
+                }
+            }
+            Msg::MajOk(exe) => restart(exe),
             Msg::Listed { win, .. } | Msg::Kids { win, .. } | Msg::Found { win, .. } | Msg::Changed { win, .. } | Msg::OpDone { win, .. } | Msg::Space { win, .. } => to(win, m),
+        }
+    }
+}
+
+fn front() -> Option<HWND> {
+    let v = all();
+    let f = unsafe { GetForegroundWindow() };
+    v.iter().find(|h| **h == f).or(v.first()).copied()
+}
+/// Lance la version qui vient d'être mise en place, dans le même dossier, et s'arrête.
+fn restart(exe: std::path::PathBuf) {
+    if ops::BUSY.load(Ordering::SeqCst) > 0 {
+        // Une copie a démarré entre-temps : la nouvelle version servira au prochain lancement.
+        if let Some(h) = front() {
+            with(h, |w| w.message("Mise à jour prête", "Une opération est en cours. Fermez Folio quand elle sera finie : la nouvelle version s’ouvrira au prochain lancement."));
+        }
+        return;
+    }
+    let dir = front().and_then(|h| with(h, |w| w.tab().loc().dir().map(|d| d.to_string()))).flatten();
+    CFG.with(|c| c.borrow().save());
+    let mut c = std::process::Command::new(exe);
+    c.arg(format!("--apres-maj={}", std::process::id()));
+    if let Some(d) = dir {
+        c.arg(d);
+    } else if front().is_none() {
+        c.arg("--veille");
+    }
+    if let Ok(p) = c.spawn() {
+        unsafe {
+            let _ = AllowSetForegroundWindow(p.id());
+            ExitProcess(0);
         }
     }
 }

@@ -135,8 +135,12 @@ unsafe fn newitem(owner: isize, dir: &str, name: &str, attr: u32) -> Result<()> 
     op.PerformOperations()
 }
 
+/// Opérations en cours : on ne redémarre pas au milieu d'une copie.
+pub static BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Lance l'opération dans son propre fil : l'interface reste fluide pendant les copies.
 pub fn run(win: isize, op: Op) {
+    BUSY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     spawn(move || {
         unsafe {
             let _ = OleInitialize(None);
@@ -150,6 +154,7 @@ pub fn run(win: isize, op: Op) {
             Err(Fail::Msg(m)) => (vec![], None, Some(m)),
         };
         let undone = undone && err.is_none();
+        BUSY.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         post(Msg::OpDone { win, select, undo, err, rename, undone });
     });
 }
