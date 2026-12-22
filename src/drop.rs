@@ -6,7 +6,43 @@ use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::SystemServices::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+thread_local! {
+    /// Fenêtre survolée par un glisser, et l'écoute de la molette qui l'accompagne.
+    static WHEEL: Cell<Option<(HWND, HHOOK)>> = const { Cell::new(None) };
+}
+/// Pendant un glisser-déposer, Windows avale les messages de la molette : on l'écoute à la
+/// source, seulement tant que le fichier tenu survole la fenêtre.
+fn wheel_on(h: HWND) {
+    wheel_off();
+    unsafe {
+        let m = GetModuleHandleW(None).unwrap_or_default();
+        if let Ok(k) = SetWindowsHookExW(WH_MOUSE_LL, Some(wheel_hook), m, 0) {
+            WHEEL.set(Some((h, k)));
+        }
+    }
+}
+fn wheel_off() {
+    if let Some((_, k)) = WHEEL.take() {
+        unsafe {
+            let _ = UnhookWindowsHookEx(k);
+        }
+    }
+}
+unsafe extern "system" fn wheel_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let m = w.0 as u32;
+    if code == HC_ACTION as i32 && (m == WM_MOUSEWHEEL || m == WM_MOUSEHWHEEL) {
+        if let Some((h, _)) = WHEEL.get() {
+            let i = &*(l.0 as *const MSLLHOOKSTRUCT);
+            crate::drag_wheel(h, i.pt, (i.mouseData >> 16) as i16 as f32, m == WM_MOUSEHWHEEL);
+            return LRESULT(1);
+        }
+    }
+    CallNextHookEx(None, code, w, l)
+}
 
 #[implement(IDropTarget)]
 struct Target {
@@ -52,6 +88,7 @@ impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(&self, d: Option<&IDataObject>, k: MODIFIERKEYS_FLAGS, p: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
         crate::drag_enter(self.h, d.map(ops::data_paths).unwrap_or_default());
         *self.data.borrow_mut() = d.cloned();
+        wheel_on(self.h);
         let v = self.at(k, p, e);
         if let (Some(h), Some(d)) = (&self.help, d) {
             unsafe {
@@ -70,6 +107,7 @@ impl IDropTarget_Impl for Target_Impl {
         Ok(())
     }
     fn DragLeave(&self) -> Result<()> {
+        wheel_off();
         if let Some(h) = &self.help {
             unsafe {
                 let _ = h.DragLeave();
@@ -80,6 +118,7 @@ impl IDropTarget_Impl for Target_Impl {
         Ok(())
     }
     fn Drop(&self, d: Option<&IDataObject>, k: MODIFIERKEYS_FLAGS, p: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
+        wheel_off();
         let v = self.at(k, p, e);
         if let (Some(h), Some(d)) = (&self.help, d) {
             unsafe {

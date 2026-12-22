@@ -798,6 +798,16 @@ pub fn drag_enter(h: HWND, paths: Vec<String>) {
         w.drop = Some(Drop { hit: Hit::None, since: Instant::now(), paths });
     });
 }
+/// Molette tournée pendant qu'un fichier est tenu au-dessus de la fenêtre.
+pub fn drag_wheel(h: HWND, mut p: POINT, d: f32, hz: bool) {
+    unsafe {
+        let _ = ScreenToClient(h, &mut p);
+    }
+    with(h, |s| {
+        s.mouse = (p.x as f32 / s.scale, p.y as f32 / s.scale);
+        s.on_wheel(d, hz, false, false)
+    });
+}
 pub fn drag_at(h: HWND, x: i32, y: i32, ctrl: bool, shift: bool) -> u32 {
     let mut p = POINT { x, y };
     unsafe {
