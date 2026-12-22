@@ -26,6 +26,8 @@ pub struct Config {
     pub win: (i32, i32, i32, i32, bool),
     pub favs: Vec<String>,
     pub asked: bool,
+    /// Ctrl K ouvre Spotlight depuis n'importe quelle application.
+    pub spot: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -42,6 +44,7 @@ impl Default for Config {
             win: (0, 0, 0, 0, false),
             favs: vec![],
             asked: false,
+            spot: true,
         }
     }
 }
@@ -65,6 +68,7 @@ impl Config {
                 "theme" => c.theme = (n as u8).min(2),
                 "barre" => c.side_w = n.clamp(160.0, 360.0),
                 "barre_visible" => c.side = n > 0.0,
+                "spotlight" => c.spot = n > 0.0,
                 "accueil" => c.asked = n > 0.0,
                 "favori" => c.favs.push(v.into()),
                 "fenetre" => {
@@ -82,8 +86,8 @@ impl Config {
         let Some(f) = file() else { return };
         let _ = std::fs::create_dir_all(f.parent().unwrap());
         let mut s = format!(
-            "vue={}\nicones={}\ntri={}\ninverse={}\ncaches={}\nextensions={}\ntheme={}\nbarre={}\nbarre_visible={}\naccueil={}\nfenetre={},{},{},{},{}\n",
-            self.view as u8, self.icon, self.sort as u8, self.desc as u8, self.hidden as u8, self.ext as u8, self.theme, self.side_w, self.side as u8, self.asked as u8, self.win.0, self.win.1, self.win.2, self.win.3, self.win.4 as u8
+            "vue={}\nicones={}\ntri={}\ninverse={}\ncaches={}\nextensions={}\ntheme={}\nbarre={}\nbarre_visible={}\naccueil={}\nspotlight={}\nfenetre={},{},{},{},{}\n",
+            self.view as u8, self.icon, self.sort as u8, self.desc as u8, self.hidden as u8, self.ext as u8, self.theme, self.side_w, self.side as u8, self.asked as u8, self.spot as u8, self.win.0, self.win.1, self.win.2, self.win.3, self.win.4 as u8
         );
         for v in &self.favs {
             s += &format!("favori={v}\n");

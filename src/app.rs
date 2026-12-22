@@ -120,6 +120,8 @@ pub enum Act {
     About,
     Explorer,
     Maj,
+    Spot,
+    SpotKey,
 }
 
 pub struct Mi {
@@ -1383,6 +1385,7 @@ impl Win {
             mi("Nouvelle fenêtre", Ic::AppWindow, "Ctrl N", Act::NewWin),
             mi("Nouvel onglet", Ic::Plus, "Ctrl T", Act::NewTab),
             mi("Aller au dossier…", Ic::Folder, "Ctrl L", Act::Go),
+            mi("Spotlight", Ic::Search, "Ctrl K", Act::Spot),
             mi("Annuler", Ic::Undo2, "Ctrl Z", Act::Undo),
             None,
             mc("Apparence automatique", Act::Theme(0), c.theme == 0),
@@ -1392,6 +1395,7 @@ impl Win {
             mc("Afficher les fichiers cachés", Act::Hidden, c.hidden),
             mc("Afficher les extensions", Act::Ext, c.ext),
             None,
+            mc("Ctrl K dans tout Windows", Act::SpotKey, c.spot),
             mc("Remplacer l’Explorateur Windows", if rep { Act::Unreplace } else { Act::Replace }, rep),
             mi("Ouvrir dans l’Explorateur Windows", Ic::ExternalLink, "", Act::Explorer),
             None,
@@ -1719,6 +1723,16 @@ impl Win {
                 crate::set_resident(false);
                 self.say("L’Explorateur Windows est rétabli")
             }
+            Act::Spot => post(Msg::Spot),
+            Act::SpotKey => {
+                let on = !CFG.with(|c| c.borrow().spot);
+                self.set_cfg(|c| c.spot = on);
+                self.say(match (crate::hotkey(on), on) {
+                    (false, _) => "Ctrl K est déjà pris par une autre application",
+                    (_, true) => "Ctrl K ouvre Spotlight partout",
+                    _ => "Ctrl K ouvre Spotlight seulement dans Folio",
+                })
+            }
             Act::Maj => {
                 if crate::maj::version().is_none() {
                     crate::maj::ask()
@@ -1924,6 +1938,7 @@ impl Win {
             (VK_W, true, ..) => Act::CloseTab,
             (VK_TAB, true, s, _) => Act::NextTab(if s { -1 } else { 1 }),
             (VK_F, true, ..) | (VK_F3, ..) => Act::Search,
+            (VK_K, true, ..) => Act::Spot,
             (VK_L, true, ..) | (VK_F4, _, _, false) => Act::Go,
             (VK_H, true, ..) => Act::Hidden,
             (VK_B, true, ..) => Act::Side,

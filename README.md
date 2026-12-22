@@ -12,6 +12,10 @@ L'exécutable n'est pas signé : si Windows affiche un avertissement, choisir **
 
 Au premier lancement, **Remplacer** ouvre les dossiers, les disques et `Win + E` dans Folio. Ce choix ne demande pas de droits administrateur et s'annule depuis le menu **•••** ou en désinstallant Folio.
 
+## Spotlight
+
+`Ctrl + K` ouvre une barre de recherche au milieu de l'écran, dans tout Windows, tant que Folio est lancé (il reste en veille quand il remplace l'Explorateur). Elle trouve les applications, les fichiers et les dossiers. `Entrée` ouvre le résultat choisi, `Ctrl + Entrée` cherche directement sur Brave. Le menu **•••** permet de réserver le raccourci à Folio.
+
 ## Mises à jour
 
 Folio lit `dist/version.txt` sur ce dépôt après son démarrage, puis toutes les trois heures. Si une version plus récente existe, un bouton **Mettre à jour** apparaît en bas de la barre latérale. Le dépôt doit être public pour que cette vérification fonctionne.
@@ -26,6 +30,7 @@ Pour publier une version : changer le numéro dans `Cargo.toml` et `assets/folio
 | `Entrée` / `F2` | Ouvrir / renommer |
 | `Ctrl + 1` à `Ctrl + 4` | Icônes, liste, colonnes, galerie |
 | `Ctrl + T` / `Ctrl + W` | Nouvel onglet / fermer l'onglet |
+| `Ctrl + K` | Spotlight, depuis n'importe quelle application |
 | `Ctrl + F` / `Ctrl + L` | Rechercher / aller à un dossier |
 | `Ctrl + Maj + N` | Nouveau dossier |
 | `Ctrl + Z` | Annuler |

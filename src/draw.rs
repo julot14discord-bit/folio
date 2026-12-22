@@ -88,6 +88,67 @@ fn hash(s: &str) -> u64 {
     h.finish()
 }
 
+/// Miniature ou icône Windows, chargée en arrière-plan ; `busy` : une image de plus est nécessaire.
+pub fn thumb(g: &Gfx, path: &str, px: f32, icon: bool, wic: bool, busy: &mut bool) -> Option<(Bmp, f32)> {
+    let n = (px * g.scale.get()).ceil() as u32;
+    let n = [24u32, 32, 48, 64, 96, 128, 192, 256, 384, 512].into_iter().find(|b| *b >= n).unwrap_or(512) as u16;
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.thumbs.len() > 3000 {
+            c.thumbs.clear();
+        }
+        match c.thumbs.get_mut(&(path.to_string(), n)) {
+            Some(Thumb::Ok(b, t)) => {
+                let a = (t.elapsed().as_secs_f32() / 0.16).min(1.0);
+                if a < 1.0 {
+                    *busy = true
+                }
+                Some((b.clone(), a))
+            }
+            Some(x @ Thumb::Raw(_)) => {
+                let Thumb::Raw(i) = std::mem::replace(x, Thumb::None) else { unreachable!() };
+                let b = g.bitmap(i.w, i.h, &i.d)?;
+                *x = Thumb::Ok(b.clone(), Instant::now());
+                *busy = true;
+                Some((b, 0.0))
+            }
+            Some(_) => None,
+            None => {
+                c.thumbs.insert((path.to_string(), n), Thumb::Wait);
+                if let Some(old) = media::request(media::Req { path: path.to_string(), px: n, icon, wic }) {
+                    c.thumbs.remove(&(old.path, old.px));
+                }
+                None
+            }
+        }
+    })
+}
+
+/// Dessin générique d'un type de fichier.
+pub fn art(g: &Gfx, e: &Entry, px: f32) -> Option<Bmp> {
+    let n = (px * g.scale.get()).round().max(8.0) as u32;
+    let em = if e.kind == Kind::Folder && n >= 28 { emblem(&e.path()) } else { None };
+    let ext = if e.is_dir || n < 30 { String::new() } else { e.ext.clone() };
+    let key = (e.kind as u8, em.map(|i| i as u8 + 1).unwrap_or(0), ext, n);
+    if let Some(b) = CACHE.with(|c| c.borrow().arts.get(&key).cloned()) {
+        return Some(b);
+    }
+    let b = g.offscreen(n, |g| match e.kind {
+        Kind::Folder => art::folder(g, n as f32, em),
+        Kind::Drive => art::drive(g, n as f32, false),
+        k => art::doc(g, n as f32, k, &key.2),
+    })?;
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        // L'agrandissement progressif crée beaucoup de tailles intermédiaires.
+        if c.arts.len() > 600 {
+            c.arts.clear()
+        }
+        c.arts.insert(key, b.clone())
+    });
+    Some(b)
+}
+
 impl Win {
     fn hv(&self, h: Hit) -> f32 {
         self.hover.get(&h).copied().unwrap_or(0.0)
@@ -327,65 +388,6 @@ impl Win {
     }
 
     // ---------- icônes de fichiers ----------
-    fn thumb(&mut self, g: &Gfx, path: &str, px: f32, icon: bool, wic: bool) -> Option<(Bmp, f32)> {
-        let n = (px * g.scale.get()).ceil() as u32;
-        let n = [24u32, 32, 48, 64, 96, 128, 192, 256, 384, 512].into_iter().find(|b| *b >= n).unwrap_or(512) as u16;
-        CACHE.with(|c| {
-            let mut c = c.borrow_mut();
-            if c.thumbs.len() > 3000 {
-                c.thumbs.clear();
-            }
-            match c.thumbs.get_mut(&(path.to_string(), n)) {
-                Some(Thumb::Ok(b, t)) => {
-                    let a = (t.elapsed().as_secs_f32() / 0.16).min(1.0);
-                    if a < 1.0 {
-                        self.busy = true
-                    }
-                    Some((b.clone(), a))
-                }
-                Some(x @ Thumb::Raw(_)) => {
-                    let Thumb::Raw(i) = std::mem::replace(x, Thumb::None) else { unreachable!() };
-                    let b = g.bitmap(i.w, i.h, &i.d)?;
-                    *x = Thumb::Ok(b.clone(), Instant::now());
-                    self.busy = true;
-                    Some((b, 0.0))
-                }
-                Some(_) => None,
-                None => {
-                    c.thumbs.insert((path.to_string(), n), Thumb::Wait);
-                    if let Some(old) = media::request(media::Req { path: path.to_string(), px: n, icon, wic }) {
-                        c.thumbs.remove(&(old.path, old.px));
-                    }
-                    None
-                }
-            }
-        })
-    }
-
-    fn art(&self, g: &Gfx, e: &Entry, px: f32) -> Option<Bmp> {
-        let n = (px * g.scale.get()).round().max(8.0) as u32;
-        let em = if e.kind == Kind::Folder && n >= 28 { emblem(&e.path()) } else { None };
-        let ext = if e.is_dir || n < 30 { String::new() } else { e.ext.clone() };
-        let key = (e.kind as u8, em.map(|i| i as u8 + 1).unwrap_or(0), ext, n);
-        if let Some(b) = CACHE.with(|c| c.borrow().arts.get(&key).cloned()) {
-            return Some(b);
-        }
-        let b = g.offscreen(n, |g| match e.kind {
-            Kind::Folder => art::folder(g, n as f32, em),
-            Kind::Drive => art::drive(g, n as f32, false),
-            k => art::doc(g, n as f32, k, &key.2),
-        })?;
-        CACHE.with(|c| {
-            let mut c = c.borrow_mut();
-            // L'agrandissement progressif crée beaucoup de tailles intermédiaires.
-            if c.arts.len() > 600 {
-                c.arts.clear()
-            }
-            c.arts.insert(key, b.clone())
-        });
-        Some(b)
-    }
-
     /// Icône ou miniature d'un élément, centrée dans le carré `q`.
     fn file_icon(&mut self, g: &Gfx, e: &Entry, q: R, op: f32) {
         // Pendant un changement de taille, on réutilise la taille finale pour rester net et rapide.
@@ -393,12 +395,12 @@ impl Win {
         let icon = matches!(e.kind, Kind::Exe | Kind::Link | Kind::App);
         let media = matches!(e.kind, Kind::Image | Kind::Video | Kind::Pdf) || (q.w >= 48.0 && matches!(e.kind, Kind::Doc | Kind::Slides | Kind::Sheet));
         let mut under = 1.0;
-        let th = if icon || media { self.thumb(g, &e.full.clone().unwrap_or_else(|| e.path()), px, icon, e.kind == Kind::Image) } else { None };
+        let th = if icon || media { thumb(g, &e.full.clone().unwrap_or_else(|| e.path()), px, icon, e.kind == Kind::Image, &mut self.busy) } else { None };
         if let Some((_, a)) = &th {
             under = 1.0 - a;
         }
         if under > 0.0 {
-            if let Some(b) = self.art(g, e, px) {
+            if let Some(b) = art(g, e, px) {
                 g.image(&b, q, op * under);
             }
         }
@@ -1219,7 +1221,7 @@ impl Win {
                 e.full = Some(d.clone());
             }
             if let Loc::Dir(_) = cr[i].0 {
-                if let Some(b2) = self.art(g, &e, 15.0) {
+                if let Some(b2) = art(g, &e, 15.0) {
                     g.image(&b2, r(x, q.cy() - 7.5, 15.0, 15.0), 1.0);
                 }
             } else {
@@ -1468,7 +1470,7 @@ impl Win {
                 g.shadow(iq, 17.0, 8.0, 3.0, 0.26 * a);
                 g.vgrad(iq, 17.0, rgb(0xFDFEFF).fade(a), rgb(0xDCE6F1).fade(a));
                 let e = Entry::new("".into(), "x".into(), true);
-                if let Some(b) = self.art(g, &e, 52.0) {
+                if let Some(b) = art(g, &e, 52.0) {
                     g.image(&b, r(iq.cx() - 26.0, iq.cy() - 27.0, 52.0, 52.0), a);
                 }
             }

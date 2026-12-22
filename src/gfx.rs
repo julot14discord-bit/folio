@@ -509,7 +509,9 @@ pub struct Gfx {
     dcs: [ID2D1DeviceContext; 2],
     /// 1 : contexte auxiliaire, pour dessiner une icône sans perturber l'image en cours.
     aux: Cell<usize>,
-    sc: IDXGISwapChain1,
+    /// Absente pour une fenêtre translucide, relue puis composée par Windows.
+    sc: Option<IDXGISwapChain1>,
+    layer: RefCell<Option<(ID3D11Texture2D, ID3D11Texture2D)>>,
     back: RefCell<Option<ID2D1Bitmap1>>,
     surf: RefCell<Option<Surf>>,
     solid: [ID2D1SolidColorBrush; 2],
@@ -555,6 +557,18 @@ impl Gfx {
                 }
             };
             let _ = fac.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+            Gfx::build(sh, dc, Some(sc), w, h, scale)
+        }
+    }
+    /// Surface transparente, à relire avec `read`.
+    pub fn layer(sh: Rc<Shared>, w: u32, h: u32, scale: f32) -> Result<Gfx> {
+        unsafe {
+            let dc = sh.d2d.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            Gfx::build(sh, dc, None, w, h, scale)
+        }
+    }
+    fn build(sh: Rc<Shared>, dc: ID2D1DeviceContext, sc: Option<IDXGISwapChain1>, w: u32, h: u32, scale: f32) -> Result<Gfx> {
+        unsafe {
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let (ax, axb) = sh.ax.clone();
             let solid = [dc.CreateSolidColorBrush(&rgb(0).d2d(), None)?, axb];
@@ -563,6 +577,7 @@ impl Gfx {
                 dcs: [dc, ax],
                 aux: Cell::new(0),
                 sc,
+                layer: Default::default(),
                 back: Default::default(),
                 surf: Default::default(),
                 solid,
@@ -579,10 +594,36 @@ impl Gfx {
     fn make_targets(&self) -> Result<()> {
         unsafe {
             let dpi = 96.0 * self.scale.get();
-            let surf: IDXGISurface = self.sc.GetBuffer(0)?;
+            let surf: IDXGISurface = match &self.sc {
+                Some(s) => s.GetBuffer(0)?,
+                None => {
+                    let mut d = D3D11_TEXTURE2D_DESC {
+                        Width: self.px.get().0,
+                        Height: self.px.get().1,
+                        MipLevels: 1,
+                        ArraySize: 1,
+                        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                        ..Default::default()
+                    };
+                    let (mut a, mut b) = (None, None);
+                    self.sh.d3d.CreateTexture2D(&d, None, Some(&mut a))?;
+                    d.Usage = D3D11_USAGE_STAGING;
+                    d.BindFlags = 0;
+                    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+                    self.sh.d3d.CreateTexture2D(&d, None, Some(&mut b))?;
+                    let (Some(a), Some(b)) = (a, b) else { return Err(E_FAIL.into()) };
+                    let s = a.cast()?;
+                    *self.layer.borrow_mut() = Some((a, b));
+                    s
+                }
+            };
             let mut p = props(true, dpi);
             p.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
-            p.pixelFormat.alphaMode = D2D1_ALPHA_MODE_IGNORE;
+            if self.sc.is_some() {
+                p.pixelFormat.alphaMode = D2D1_ALPHA_MODE_IGNORE;
+            }
             *self.back.borrow_mut() = Some(self.dc().CreateBitmapFromDxgiSurface(&surf, Some(&p))?);
             let (w, h) = self.px.get();
             let mk = |dv: u32, dpi: f32| self.dc().CreateBitmap(D2D_SIZE_U { width: w.div_ceil(dv).max(1), height: h.div_ceil(dv).max(1) }, None, 0, &props(true, dpi));
@@ -612,7 +653,9 @@ impl Gfx {
             *self.surf.borrow_mut() = None;
             self.px.set((w, h));
             self.scale.set(scale);
-            self.sc.ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
+            if let Some(s) = &self.sc {
+                s.ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
+            }
             self.make_targets()
         }
     }
@@ -643,12 +686,29 @@ impl Gfx {
     pub fn end(&self, vsync: bool) -> Result<bool> {
         unsafe {
             self.dc().EndDraw(None, None)?;
-            let hr = self.sc.Present(vsync as u32, DXGI_PRESENT(0));
+            let Some(sc) = &self.sc else { return Ok(true) };
+            let hr = sc.Present(vsync as u32, DXGI_PRESENT(0));
             if hr == DXGI_STATUS_OCCLUDED {
                 return Ok(false);
             }
             hr.ok()?;
             Ok(true)
+        }
+    }
+
+    /// Termine l'image d'une surface transparente et donne accès à ses pixels (adresse, octets par ligne).
+    pub fn read(&self, f: impl FnOnce(*const u8, usize)) -> Result<()> {
+        unsafe {
+            self.dc().EndDraw(None, None)?;
+            let l = self.layer.borrow();
+            let Some((a, b)) = l.as_ref() else { return Err(E_FAIL.into()) };
+            let c = self.sh.d3d.GetImmediateContext()?;
+            c.CopyResource(b, a);
+            let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+            c.Map(b, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
+            f(m.pData as *const u8, m.RowPitch as usize);
+            c.Unmap(b, 0);
+            Ok(())
         }
     }
 

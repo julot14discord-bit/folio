@@ -14,6 +14,7 @@ mod install;
 mod maj;
 mod media;
 mod ops;
+mod spot;
 
 use app::*;
 use bus::*;
@@ -174,6 +175,8 @@ fn main() {
             }
         }
         maj::start();
+        hotkey(CFG.with(|c| c.borrow().spot));
+        spot::warm();
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&m);
@@ -182,6 +185,14 @@ fn main() {
         CFG.with(|c| c.borrow().save());
         // Sortie directe : les fils de travail n'ont rien à terminer proprement.
         ExitProcess(0);
+    }
+}
+
+/// Réserve ou libère Ctrl K pour tout Windows.
+pub fn hotkey(on: bool) -> bool {
+    unsafe {
+        let _ = UnregisterHotKey(host(), 1);
+        !on || RegisterHotKey(host(), 1, MOD_CONTROL | MOD_NOREPEAT, VK_K.0 as u32).is_ok()
     }
 }
 
@@ -328,6 +339,7 @@ fn upload_wall(w: &Win) {
 
 /// Après une perte du périphérique (pilote mis à jour, veille...), tout est reconstruit.
 fn rebuild_all() {
+    spot::reset();
     for h in all() {
         with(h, |w| w.gfx = None);
     }
@@ -368,7 +380,8 @@ fn drain() {
         match m {
             Msg::Thumb { path, px, img } => {
                 CACHE.with(|c| c.borrow_mut().thumbs.insert((path, px), img.map(Thumb::Raw).unwrap_or(Thumb::None)));
-                redraw()
+                redraw();
+                spot::redraw()
             }
             Msg::Preview { path, data } => {
                 let v = match data {
@@ -405,8 +418,20 @@ fn drain() {
             Msg::OpDone { win: 0, select, undo, err, rename, undone } => {
                 if let Some(h) = all().first() {
                     to(h.0 as isize, Msg::OpDone { win: 0, select, undo, err, rename, undone })
+                } else if let Some(e) = err {
+                    // Ouvert depuis Spotlight, sans fenêtre pour l'afficher.
+                    spawn(move || unsafe {
+                        MessageBoxW(None, &HSTRING::from(e), w!("Folio"), MB_ICONWARNING | MB_SETFOREGROUND);
+                    });
                 }
             }
+            Msg::Spot => {
+                if let Some(s) = SHARED.with(|s| s.borrow().clone()) {
+                    spot::toggle(s)
+                }
+            }
+            Msg::SpotTick => spot::tick(),
+            Msg::SpotFiles { gen, items } => spot::found(gen, items),
             Msg::MajTick => redraw(),
             Msg::MajSay(s) => {
                 for h in all() {
@@ -509,6 +534,10 @@ unsafe extern "system" fn hostproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
     match m {
         WM_BUS => {
             drain();
+            LRESULT(0)
+        }
+        WM_HOTKEY => {
+            post(Msg::Spot);
             LRESULT(0)
         }
         WM_COPYDATA => {

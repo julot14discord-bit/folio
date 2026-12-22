@@ -34,6 +34,9 @@ pub enum Msg {
     Drives(Vec<Drive>),
     OpDone { win: isize, select: Vec<String>, undo: Option<Undo>, err: Option<String>, rename: bool, undone: bool },
     Space { win: isize, dir: String, free: u64 },
+    Spot,
+    SpotTick,
+    SpotFiles { gen: u64, items: Vec<Entry> },
     MajSay(String),
     MajTick,
     MajOk(std::path::PathBuf),
@@ -54,6 +57,9 @@ pub fn set_host(h: HWND) {
     unsafe {
         let _ = PostMessageW(h, WM_BUS, WPARAM(0), LPARAM(0));
     }
+}
+pub fn host() -> HWND {
+    HWND(HOST.load(Ordering::SeqCst) as _)
 }
 pub fn post(m: Msg) {
     if let Some(t) = TX.get() {
